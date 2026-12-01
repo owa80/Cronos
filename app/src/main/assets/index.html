@@ -604,6 +604,7 @@ function runView(){
     '<div class="tablewrap"><table class="res"><thead><tr><th>Pos</th><th>Palista</th><th>Día</th><th class="num">Tiempo</th><th class="num">Dif.</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
     '<div class="season">'+seasonLine()+'</div>'+
     '<div class="row-actions"><button class="btn small'+(needSave()?' blink':'')+'" data-act="saveSheet"'+(sorted.length&&!ui.saving&&!S.savedIn?'':' disabled')+'>'+(S.savedIn?'Guardado ✓':'Guardar')+'</button>'+
+    (sorted.length?'<button class="btn small ghost" data-act="livePdf">Exportar PDF</button>':'')+
     '<button class="btn small ghost'+(ui.confirm==='reset'?' warn':'')+'" data-act="reset">'+(ui.confirm==='reset'?'¿Seguro? Se borran los tiempos':'Volver a preparar')+'</button></div>'+
     (ui.copyText?'<p class="hint">No se pudo copiar automáticamente. Selecciona este texto y cópialo:</p><textarea class="copybox" id="copyBox" readonly>'+esc(ui.copyText)+'</textarea>':'')+
     '</section>';
@@ -720,6 +721,140 @@ async function exportSeason(){
   const a=document.createElement('a'); a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),4000);
 }
+/* ---------- PDF de un control ---------- */
+/* Generador de PDF mínimo, sin librerías ni internet: hoja A4 con la tabla del control.
+   Usa las fuentes Helvetica que trae cualquier lector de PDF (con tildes y ñ). */
+const HW=[278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+const CP={'—':151,'–':150,'€':128,'‘':145,'’':146,'“':147,'”':148,'…':133,'•':149};
+const SUB={'′':"'",'″':'"','−':'-',' ':' '};
+function pdfChars(s){
+  /* Texto a bytes de WinAnsi (Windows-1252): lo que entienden las fuentes estándar */
+  let o='';
+  for(const ch of String(s)){
+    const c=SUB[ch]||ch, k=c.charCodeAt(0);
+    if(c.length===1&&(k<128||(k>=160&&k<256))) o+=c;
+    else if(CP[c]) o+=String.fromCharCode(CP[c]);
+    else o+=/[̀-ͯ]/.test(c.normalize('NFD').slice(1))?c.normalize('NFD')[0]:'?';
+  }
+  return o;
+}
+function pdfStr(s){ return '('+pdfChars(s).replace(/[\\()]/g,m=>'\\'+m)+')'; }
+function textW(s,size,bold){
+  let w=0;
+  for(const ch of pdfChars(s)){
+    const k=ch.charCodeAt(0);
+    let cw=k>=32&&k<127?HW[k-32]:(k===151?1000:k===186||k===170?365:k===183?278:556);
+    if(bold&&(ch===':'||ch===';')) cw=333;
+    w+=cw;
+  }
+  return w*size/1000*(bold?1.04:1);
+}
+function fitText(s,max,size,bold){
+  s=String(s); if(textW(s,size,bold)<=max) return s;
+  while(s.length>1&&textW(s+'…',size,bold)>max) s=s.slice(0,-1);
+  return s.trimEnd()+'…';
+}
+function hexRgb(h){ const n=parseInt(h.slice(1),16); return [(n>>16)/255,(n>>8&255)/255,(n&255)/255].map(v=>v.toFixed(3)).join(' '); }
+/* c: {distance, day, mode, results:[{pos,name,time,diff,start}], note} */
+function controlPdf(c){
+  const W=595.28,H=841.89,M=48, ink=hexRgb('#0F2533'), muted=hexRgb('#556B7A'), accent=hexRgb('#0A6C80');
+  const cols=[{t:'Pos',x:M+8,w:36},{t:'Palista',x:M+48,w:250},{t:'Tiempo',x:W-M-150,r:1},{t:'Dif.',x:W-M-62,r:1},{t:'Salió',x:W-M-8,r:1}];
+  const rowH=22, firstTop=H-M-88, otherTop=H-M-20, bottom=M+36;
+  const perFirst=Math.floor((firstTop-rowH-bottom)/rowH), perOther=Math.floor((otherTop-rowH-bottom)/rowH);
+  const pages=[]; let rest=c.results.slice();
+  pages.push(rest.splice(0,perFirst));
+  while(rest.length) pages.push(rest.splice(0,perOther));
+  const now=new Date(), made=pad(now.getDate())+'/'+pad(now.getMonth()+1)+'/'+now.getFullYear()+' '+pad(now.getHours())+':'+pad(now.getMinutes());
+  const txt=(s,x,y,size,bold,color,right)=>'BT /'+(bold?'F2':'F1')+' '+size+' Tf '+(color||ink)+' rg '+(right?(x-textW(s,size,bold)).toFixed(2):x.toFixed(2))+' '+y.toFixed(2)+' Td '+pdfStr(s)+' Tj ET\n';
+  const rect=(x,y,w,h,color)=>color+' rg '+x.toFixed(2)+' '+y.toFixed(2)+' '+w.toFixed(2)+' '+h.toFixed(2)+' re f\n';
+  const streams=pages.map((rows,pi)=>{
+    let s='';
+    let top=otherTop;
+    if(pi===0){
+      s+=rect(0,H-8,W,8,accent);
+      s+=txt('CRONOS · PIRAGÜISMO',M,H-M-4,9,true,accent);
+      s+=txt('Control · '+c.distance+' m',M,H-M-32,24,true);
+      s+=txt(fmtDayLong(c.day)+(c.mode?' · '+c.mode:'')+' · '+c.results.length+(c.results.length===1?' palista':' palistas'),M,H-M-52,11,false,muted);
+      if(c.note) s+=txt(c.note,M,H-M-68,9,false,muted);
+      top=firstTop;
+    }
+    /* Cabecera de la tabla */
+    s+=rect(M,top-rowH,W-2*M,rowH,hexRgb('#E3EBEF'));
+    cols.forEach(k=>{ s+=txt(k.t.toUpperCase(),k.x,top-rowH+7.5,8,true,muted,k.r); });
+    rows.forEach((r,i)=>{
+      const y=top-rowH*(i+2);
+      if(r.pos===1) s+=rect(M,y,W-2*M,rowH,hexRgb('#FFF1C9'));
+      s+=hexRgb('#C9D6DD')+' RG 0.5 w '+M+' '+y.toFixed(2)+' m '+(W-M)+' '+y.toFixed(2)+' l S\n';
+      const b=y+7;
+      s+=txt(String(r.pos),cols[0].x,b,12,true);
+      s+=txt(fitText(r.name,cols[1].w,11,r.pos===1),cols[1].x,b,11,r.pos===1);
+      s+=txt(r.time,cols[2].x,b,11,true,null,true);
+      s+=txt(r.diff||'—',cols[3].x,b,10,false,muted,true);
+      s+=txt(r.start||'',cols[4].x,b,10,false,muted,true);
+    });
+    s+=txt('Generado con Cronos el '+made,M,M,8,false,muted);
+    if(pages.length>1) s+=txt('Página '+(pi+1)+' de '+pages.length,W-M,M,8,false,muted,true);
+    return s;
+  });
+  /* Ensamblado: 1 catálogo, 2 páginas, 3-4 fuentes y luego página + contenido por hoja */
+  const objs=[];
+  const kids=streams.map((_,i)=>(5+i*2)+' 0 R').join(' ');
+  objs.push('<< /Type /Catalog /Pages 2 0 R >>');
+  objs.push('<< /Type /Pages /Kids ['+kids+'] /Count '+streams.length+' >>');
+  objs.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+  objs.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+  streams.forEach((st,i)=>{
+    objs.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+W+' '+H+'] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents '+(6+i*2)+' 0 R >>');
+    objs.push('<< /Length '+st.length+' >>\nstream\n'+st+'endstream');
+  });
+  let out='%PDF-1.4\n%\xE2\xE3\xCF\xD3\n'; const offs=[];
+  objs.push('<< /Title '+pdfStr('Control '+c.distance+' m · '+fmtDayLong(c.day))+' /Producer (Cronos) >>');
+  objs.forEach((o,i)=>{ offs.push(out.length); out+=(i+1)+' 0 obj\n'+o+'\nendobj\n'; });
+  const xref=out.length;
+  out+='xref\n0 '+(objs.length+1)+'\n0000000000 65535 f \n'+offs.map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('');
+  out+='trailer\n<< /Size '+(objs.length+1)+' /Root 1 0 R /Info '+objs.length+' 0 R >>\nstartxref\n'+xref+'\n%%EOF\n';
+  return out; /* una letra por byte */
+}
+function liveControl(){
+  const sorted=S.results.slice().sort((a,b)=>a.net-b.net);
+  return {distance:S.distance,day:S.day,mode:S.runInterval>0?'salida individual cada '+lab(S.runInterval):'salida conjunta',
+    results:sorted.map((r,i)=>({pos:i+1,name:r.name,time:fmt(r.net),diff:i===0?'':'+'+fmt(r.net-sorted[0].net),start:(r.rank+1)+'º'}))};
+}
+async function exportPdf(c,name){
+  if(!c||!c.results.length){ toast('Este control no tiene resultados'); return; }
+  let bin;
+  try{ bin=controlPdf(c); }catch(e){ toast('No se pudo crear el PDF'); return; }
+  const br=bridge();
+  if(br&&br.savePdf){
+    const res=br.savePdf(name,btoa(bin));
+    if(res==='ok') toast('PDF guardado en '+filesLocation()+'/'+name);
+    else if(res==='perm') toast('Permite el acceso al almacenamiento y vuelve a pulsar PDF');
+    else toast('No se pudo guardar el PDF: '+String(res).replace(/^error:/,''));
+    return;
+  }
+  const bytes=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
+  const blob=new Blob([bytes],{type:'application/pdf'});
+  try{
+    const file=new File([blob],name,{type:'application/pdf'});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){ await navigator.share({files:[file],title:name}); return; }
+  }catch(e){ if(e&&e.name==='AbortError') return; }
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a'); a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),4000);
+}
+/* Nombre del archivo: control-dd-mm-aaaa-500m.pdf (con -2, -3… si ese día hubo más de un control de esa distancia) */
+function pdfName(c,k){ return 'control-'+sheetDay(c.day)+'-'+c.distance+'m'+(k>1?'-'+k:'')+'.pdf'; }
+function savedPdf(m){
+  const c=m.ctls[m.idx]; if(!c) return;
+  const same=m.ctls.filter(x=>x.day===c.day&&x.distance===c.distance).sort((a,b)=>a.seq-b.seq);
+  const k=same.indexOf(c)+1;
+  exportPdf(Object.assign({},c,{note:'temporada'+getSeason()+'.xlsx · hoja '+c.sheet}),pdfName(c,k));
+}
+function livePdf(){
+  const c=liveControl(), d=S.startAt?new Date(S.startAt):new Date();
+  exportPdf(c,'control-'+sheetDay(c.day)+'-'+c.distance+'m-'+pad(d.getHours())+'h'+pad(d.getMinutes())+'.pdf');
+}
+
 function resultRows(){
   const sorted=S.results.slice().sort((a,b)=>a.net-b.net);
   const head=S.distance+' m · '+fmtDayLong(S.day)+' · '+(S.runInterval>0?'salida individual cada '+lab(S.runInterval):'salida conjunta');
@@ -809,7 +944,7 @@ function controlView(m){
     '<p class="hint">'+esc(c.mode)+(c.mode?' · ':'')+c.results.length+' palistas · temporada'+esc(getSeason())+'.xlsx, hoja '+esc(c.sheet)+'</p>'+
     '<div class="tablewrap"><table class="res"><thead><tr><th>Pos</th><th>Palista</th><th class="num">Tiempo</th><th class="num">Dif.</th><th class="num">Salió</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
     '<label class="lbl" for="ctlSelect">Ver otro control</label>'+ctlButtons(m)+
-    '<div class="row-actions"><button class="btn" data-act="viewSummary">Ver resumen</button><button class="btn ghost" data-act="closeModal">Cerrar</button></div>';
+    '<div class="row-actions"><button class="btn" data-act="ctlPdf">Exportar PDF</button><button class="btn ghost" data-act="viewSummary">Ver resumen</button><button class="btn ghost" data-act="closeModal">Cerrar</button></div>';
 }
 /* Resumen: una columna por control (del último al primero) y una fila por palista,
    de mejor a peor según la media de sus puestos. Quien falta a un control cuenta
@@ -1039,6 +1174,8 @@ function act(name,el,e){
     case 'del': S.results=S.results.filter(r=>r.id!==el.dataset.rid); S.savedIn=null; save(); render(); break;
     case 'saveSheet': autoStop(); saveSheet(); break;
     case 'exportSeason': exportSeason(); break;
+    case 'ctlPdf': if(ui.modal) savedPdf(ui.modal); break;
+    case 'livePdf': livePdf(); break;
     case 'sound': soundOn=!soundOn; try{ localStorage.setItem(SOUND_KEY,soundOn?'1':'0'); }catch(e){} audioUnlock(); if(soundOn) beep(880,0.12,0.3); render(); break;
     case 'newSeason': ui.modal={type:'season',then:'new',focus:true}; render(); break;
     case 'closeModal': ui.modal=null; render(); break;
