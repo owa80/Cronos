@@ -605,7 +605,9 @@ function runView(){
     '<div class="season">'+seasonLine()+'</div>'+
     '<div class="row-actions"><button class="btn small'+(needSave()?' blink':'')+'" data-act="saveSheet"'+(sorted.length&&!ui.saving&&!S.savedIn?'':' disabled')+'>'+(S.savedIn?'Guardado ✓':'Guardar')+'</button>'+
     (sorted.length?'<button class="btn small ghost" data-act="livePdf">Exportar PDF</button>':'')+
-    '<button class="btn small ghost'+(ui.confirm==='reset'?' warn':'')+'" data-act="reset">'+(ui.confirm==='reset'?'¿Seguro? Se borran los tiempos':'Volver a preparar')+'</button></div>'+
+    (S.phase==='done'&&S.savedIn
+      ?'<button class="btn small ghost" data-act="reset">'+(ui.confirm==='reset'?'Volver a la pantalla principal':'Cerrar')+'</button>'
+      :'<button class="btn small ghost'+(ui.confirm==='reset'?' warn':'')+'" data-act="reset">'+(ui.confirm==='reset'?'¿Seguro? Se borran los tiempos':'Volver a preparar')+'</button>')+'</div>'+
     (ui.copyText?'<p class="hint">No se pudo copiar automáticamente. Selecciona este texto y cópialo:</p><textarea class="copybox" id="copyBox" readonly>'+esc(ui.copyText)+'</textarea>':'')+
     '</section>';
 
@@ -674,7 +676,6 @@ function filesLocation(){ try{ return bridge()?bridge().location():'la app'; }ca
 function seasonLine(){
   const cur=getSeason();
   return '<span>'+(cur?'Archivo actual: <b>temporada'+esc(cur)+'.xlsx</b>':'Aún no hay temporada: se pedirá al guardar')+'</span>'+
-    '<button class="btn small ghost" data-act="newSeason">Nueva temporada</button>'+
     (!bridge()&&cur?'<button class="btn small ghost" data-act="exportSeason">Exportar</button>':'')+viewButtons();
 }
 function viewButtons(){
@@ -743,7 +744,7 @@ function textW(s,size,bold){
   let w=0;
   for(const ch of pdfChars(s)){
     const k=ch.charCodeAt(0);
-    let cw=k>=32&&k<127?HW[k-32]:(k===151?1000:k===186||k===170?365:k===183?278:556);
+    let cw=k>=32&&k<127?HW[k-32]:(k===151||k===133?1000:k===186||k===170?365:k===183?278:556);
     if(bold&&(ch===':'||ch===';')) cw=333;
     w+=cw;
   }
@@ -755,6 +756,31 @@ function fitText(s,max,size,bold){
   return s.trimEnd()+'…';
 }
 function hexRgb(h){ const n=parseInt(h.slice(1),16); return [(n>>16)/255,(n>>8&255)/255,(n&255)/255].map(v=>v.toFixed(3)).join(' '); }
+const PDF_INK=hexRgb('#0F2533'), PDF_MUTED=hexRgb('#556B7A'), PDF_ACCENT=hexRgb('#0A6C80');
+function pdfTxt(s,x,y,size,bold,color,right){ return 'BT /'+(bold?'F2':'F1')+' '+size+' Tf '+(color||PDF_INK)+' rg '+(right?(x-textW(s,size,bold)).toFixed(2):x.toFixed(2))+' '+y.toFixed(2)+' Td '+pdfStr(s)+' Tj ET\n'; }
+function pdfRect(x,y,w,h,color){ return color+' rg '+x.toFixed(2)+' '+y.toFixed(2)+' '+w.toFixed(2)+' '+h.toFixed(2)+' re f\n'; }
+function pdfLine(x1,y,x2){ return hexRgb('#C9D6DD')+' RG 0.5 w '+x1.toFixed(2)+' '+y.toFixed(2)+' m '+x2.toFixed(2)+' '+y.toFixed(2)+' l S\n'; }
+function pdfMade(){ const n=new Date(); return pad(n.getDate())+'/'+pad(n.getMonth()+1)+'/'+n.getFullYear()+' '+pad(n.getHours())+':'+pad(n.getMinutes()); }
+/* Ensamblado: 1 catálogo, 2 páginas, 3-4 fuentes y luego página + contenido por hoja */
+function pdfAssemble(streams,W,H,title){
+  const objs=[];
+  const kids=streams.map((_,i)=>(5+i*2)+' 0 R').join(' ');
+  objs.push('<< /Type /Catalog /Pages 2 0 R >>');
+  objs.push('<< /Type /Pages /Kids ['+kids+'] /Count '+streams.length+' >>');
+  objs.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+  objs.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+  streams.forEach((st,i)=>{
+    objs.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+W+' '+H+'] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents '+(6+i*2)+' 0 R >>');
+    objs.push('<< /Length '+st.length+' >>\nstream\n'+st+'endstream');
+  });
+  let out='%PDF-1.4\n%\xE2\xE3\xCF\xD3\n'; const offs=[];
+  objs.push('<< /Title '+pdfStr(title)+' /Producer (Cronos) >>');
+  objs.forEach((o,i)=>{ offs.push(out.length); out+=(i+1)+' 0 obj\n'+o+'\nendobj\n'; });
+  const xref=out.length;
+  out+='xref\n0 '+(objs.length+1)+'\n0000000000 65535 f \n'+offs.map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('');
+  out+='trailer\n<< /Size '+(objs.length+1)+' /Root 1 0 R /Info '+objs.length+' 0 R >>\nstartxref\n'+xref+'\n%%EOF\n';
+  return out; /* una letra por byte */
+}
 /* c: {distance, day, mode, results:[{pos,name,time,diff,start}], note} */
 function controlPdf(c){
   const W=595.28,H=841.89,M=48, ink=hexRgb('#0F2533'), muted=hexRgb('#556B7A'), accent=hexRgb('#0A6C80');
@@ -764,9 +790,8 @@ function controlPdf(c){
   const pages=[]; let rest=c.results.slice();
   pages.push(rest.splice(0,perFirst));
   while(rest.length) pages.push(rest.splice(0,perOther));
-  const now=new Date(), made=pad(now.getDate())+'/'+pad(now.getMonth()+1)+'/'+now.getFullYear()+' '+pad(now.getHours())+':'+pad(now.getMinutes());
-  const txt=(s,x,y,size,bold,color,right)=>'BT /'+(bold?'F2':'F1')+' '+size+' Tf '+(color||ink)+' rg '+(right?(x-textW(s,size,bold)).toFixed(2):x.toFixed(2))+' '+y.toFixed(2)+' Td '+pdfStr(s)+' Tj ET\n';
-  const rect=(x,y,w,h,color)=>color+' rg '+x.toFixed(2)+' '+y.toFixed(2)+' '+w.toFixed(2)+' '+h.toFixed(2)+' re f\n';
+  const made=pdfMade();
+  const txt=pdfTxt, rect=pdfRect;
   const streams=pages.map((rows,pi)=>{
     let s='';
     let top=otherTop;
@@ -796,24 +821,79 @@ function controlPdf(c){
     if(pages.length>1) s+=txt('Página '+(pi+1)+' de '+pages.length,W-M,M,8,false,muted,true);
     return s;
   });
-  /* Ensamblado: 1 catálogo, 2 páginas, 3-4 fuentes y luego página + contenido por hoja */
-  const objs=[];
-  const kids=streams.map((_,i)=>(5+i*2)+' 0 R').join(' ');
-  objs.push('<< /Type /Catalog /Pages 2 0 R >>');
-  objs.push('<< /Type /Pages /Kids ['+kids+'] /Count '+streams.length+' >>');
-  objs.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
-  objs.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
-  streams.forEach((st,i)=>{
-    objs.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+W+' '+H+'] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents '+(6+i*2)+' 0 R >>');
-    objs.push('<< /Length '+st.length+' >>\nstream\n'+st+'endstream');
+  return pdfAssemble(streams,W,H,'Control '+c.distance+' m · '+fmtDayLong(c.day));
+}
+/* Resumen de la temporada en A4 horizontal: una fila por palista y una columna por control.
+   Si hay más controles de los que caben, siguen en otras hojas repitiendo los nombres. */
+function summaryPdf(title,sub,ctls,people){
+  const W=841.89,H=595.28,M=36, txt=pdfTxt, rect=pdfRect, muted=PDF_MUTED;
+  const xPos=M+6, xName=M+30, nameW=170, xAvg=M+250, x0=M+262, avail=W-M-x0, minCw=58;
+  const per=Math.max(1,Math.floor(avail/minCw));
+  const chunks=[]; for(let i=0;i<ctls.length;i+=per) chunks.push(ctls.slice(i,i+per));
+  if(!chunks.length) chunks.push([]);
+  const rowH=20, headH=28, firstTop=H-M-84, otherTop=H-M-14, bottom=M+30;
+  const perFirst=Math.floor((firstTop-headH-bottom)/rowH), perOther=Math.floor((otherTop-headH-bottom)/rowH);
+  const pages=[];
+  chunks.forEach((cs,ci)=>{
+    const rest=people.slice(); let first=true;
+    while(rest.length||first){ pages.push({cs,ci,rows:rest.splice(0,pages.length===0?perFirst:perOther),start:people.length-rest.length}); first=false; if(!people.length) break; }
   });
-  let out='%PDF-1.4\n%\xE2\xE3\xCF\xD3\n'; const offs=[];
-  objs.push('<< /Title '+pdfStr('Control '+c.distance+' m · '+fmtDayLong(c.day))+' /Producer (Cronos) >>');
-  objs.forEach((o,i)=>{ offs.push(out.length); out+=(i+1)+' 0 obj\n'+o+'\nendobj\n'; });
-  const xref=out.length;
-  out+='xref\n0 '+(objs.length+1)+'\n0000000000 65535 f \n'+offs.map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('');
-  out+='trailer\n<< /Size '+(objs.length+1)+' /Root 1 0 R /Info '+objs.length+' 0 R >>\nstartxref\n'+xref+'\n%%EOF\n';
-  return out; /* una letra por byte */
+  const made=pdfMade();
+  const streams=pages.map((pg,pi)=>{
+    let s='', top=otherTop;
+    const cw=Math.min(90,avail/Math.max(1,pg.cs.length));
+    if(pi===0){
+      s+=rect(0,H-8,W,8,PDF_ACCENT);
+      s+=txt('CRONOS · PIRAGÜISMO',M,H-M-4,9,true,PDF_ACCENT);
+      s+=txt(title,M,H-M-30,22,true);
+      s+=txt(sub,M,H-M-48,11,false,muted);
+      s+=txt('De mejor a peor según la media de puestos. Quien no estuvo en un control cuenta como último + 1. Controles del último al primero.',M,H-M-63,8.5,false,muted);
+      top=firstTop;
+    }
+    if(chunks.length>1) s+=txt('Controles '+(pg.ci*per+1)+'–'+(pg.ci*per+pg.cs.length)+' de '+ctls.length,W-M,top+6,8.5,true,muted,true);
+    s+=rect(M,top-headH,W-2*M,headH,hexRgb('#E3EBEF'));
+    s+=txt('#',xPos,top-headH+10,8,true,muted);
+    s+=txt('PALISTA',xName,top-headH+10,8,true,muted);
+    s+=txt('MEDIA',xAvg,top-headH+10,8,true,muted,true);
+    pg.cs.forEach((c,k)=>{
+      const cx=x0+cw*k+cw/2;
+      const a=fmtDay(c.day), b=c.distance+' m';
+      s+=txt(a,cx-textW(a,8,true)/2,top-12,8,true,muted);
+      s+=txt(b,cx-textW(b,8,false)/2,top-23,8,false,muted);
+    });
+    pg.rows.forEach((p,i)=>{
+      const k=pg.start-pg.rows.length+i, y=top-headH-rowH*(i+1), bl=y+6.5;
+      if(k===0) s+=rect(M,y,W-2*M,rowH,hexRgb('#FFF1C9'));
+      s+=pdfLine(M,y,W-M);
+      s+=txt(String(k+1),xPos,bl,11,true);
+      const nm=fitText(p.name,nameW-50,10,true);
+      s+=txt(nm,xName,bl,10,true);
+      s+=txt(p.n+'/'+ctls.length,xName+textW(nm,10,true)+5,bl,7.5,false,muted);
+      s+=txt(p.avg.toFixed(1).replace('.',','),xAvg,bl,10,false,null,true);
+      pg.cs.forEach((c,j)=>{
+        const r=p.cells[c.ci], cx=x0+cw*j;
+        if(!r){ s+=txt('—',cx+cw/2-4,bl,9,false,muted); return; }
+        if(r.pos===1&&k!==0) s+=rect(cx+1,y+1,cw-2,rowH-2,hexRgb('#FFF1C9'));
+        const ps=r.pos+'º', t=fitText(r.time,cw-textW(ps,10,true)-10,7.5,false);
+        s+=txt(ps,cx+4,bl,10,true);
+        s+=txt(t,cx+cw-4,bl,7.5,false,muted,true);
+      });
+    });
+    if(!pg.rows.length) s+=txt('No hay controles para esta distancia.',M,top-headH-18,10,false,muted);
+    s+=txt('Generado con Cronos el '+made,M,M-6,8,false,muted);
+    if(pages.length>1) s+=txt('Página '+(pi+1)+' de '+pages.length,W-M,M-6,8,false,muted,true);
+    return s;
+  });
+  return pdfAssemble(streams,W,H,title);
+}
+function summaryExport(m){
+  const ctls=m.ctls.map((c,i)=>Object.assign({},c,{i})).filter(c=>!m.dist||c.distance===m.dist).map((c,ci)=>Object.assign(c,{ci}));
+  if(!ctls.length){ toast('No hay controles para exportar'); return; }
+  const people=summaryRows(ctls), season=getSeason();
+  const sub=(m.dist?m.dist+' m':'Todas las distancias')+' · '+ctls.length+(ctls.length===1?' control':' controles')+' · '+people.length+(people.length===1?' palista':' palistas');
+  let bin;
+  try{ bin=summaryPdf('Resumen · temporada'+season,sub,ctls,people); }catch(e){ toast('No se pudo crear el PDF'); return; }
+  sharePdf(bin,'resumen-temporada'+season+(m.dist?'-'+m.dist+'m':'')+'.pdf');
 }
 function liveControl(){
   const sorted=S.results.slice().sort((a,b)=>a.net-b.net);
@@ -824,6 +904,9 @@ async function exportPdf(c,name){
   if(!c||!c.results.length){ toast('Este control no tiene resultados'); return; }
   let bin;
   try{ bin=controlPdf(c); }catch(e){ toast('No se pudo crear el PDF'); return; }
+  sharePdf(bin,name);
+}
+async function sharePdf(bin,name){
   const br=bridge();
   if(br&&br.savePdf){
     const res=br.savePdf(name,btoa(bin));
@@ -980,7 +1063,7 @@ function summaryView(m){
     '<p class="hint">Palistas de mejor a peor según la media de sus puestos. Si alguien no estuvo en un control, cuenta como último + 1 en ese control. Los controles van del último al primero; toca uno para ver su tabla.</p>'+
     (dists.length>1?chips:'')+
     '<div class="tablewrap"><table class="res"><thead>'+head+'</thead><tbody>'+body+'</tbody></table></div>'+
-    '<div class="row-actions"><button class="btn" data-act="viewLast">Ver último control</button><button class="btn ghost" data-act="closeModal">Cerrar</button></div>';
+    '<div class="row-actions"><button class="btn" data-act="sumPdf">Exportar PDF</button><button class="btn ghost" data-act="viewLast">Ver último control</button><button class="btn ghost" data-act="closeModal">Cerrar</button></div>';
 }
 
 /* ---------- Autoguardado al terminar ---------- */
@@ -1176,6 +1259,7 @@ function act(name,el,e){
     case 'exportSeason': exportSeason(); break;
     case 'ctlPdf': if(ui.modal) savedPdf(ui.modal); break;
     case 'livePdf': livePdf(); break;
+    case 'sumPdf': if(ui.modal) summaryExport(ui.modal); break;
     case 'sound': soundOn=!soundOn; try{ localStorage.setItem(SOUND_KEY,soundOn?'1':'0'); }catch(e){} audioUnlock(); if(soundOn) beep(880,0.12,0.3); render(); break;
     case 'newSeason': ui.modal={type:'season',then:'new',focus:true}; render(); break;
     case 'closeModal': ui.modal=null; render(); break;
@@ -1197,7 +1281,7 @@ function act(name,el,e){
     case 'viewCtl': ui.modal.type='control'; ui.modal.idx=+el.dataset.i; render(); break;
     case 'viewDist': ui.modal.dist=+el.dataset.v||0; render(); break;
     case 'reset':
-      if(!askConfirm('reset')) break;
+      if(!askConfirm('reset')){ if(S.phase==='done'&&S.savedIn) toast('Pulsa otra vez para volver a la pantalla principal'); break; }
       autoStop();
       S.phase='prep'; S.startAt=null; S.stoppedAt=null; S.order=[]; S.results=[]; S.day=today();
       ui.confirm=null; ui.copyText=null; save(); render(); window.scrollTo(0,0); break;
