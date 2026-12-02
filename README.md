@@ -13,7 +13,8 @@ App Android para cronometrar controles de piragüismo (200, 500, 1000, 1500, 200
 - Ver último control y Ver resumen: leen el archivo de la temporada actual. El resumen pone una columna por control (del último al primero) y ordena a los palistas por la media de sus puestos; quien falta a un control cuenta como último + 1. Se puede filtrar por distancia.
 - Exportar PDF: en «Ver último control» (o cualquier control guardado) y en la tabla del control en curso, el botón **Exportar PDF** crea una hoja A4 con la clasificación del control: puesto, palista, tiempo, diferencia con el ganador y orden de salida. En Android se guarda en Descargas/Cronos y se abre el menú de compartir; en iPhone se abre el menú de compartir («Guardar en Archivos», WhatsApp, correo…).
 - Exportar PDF del resumen: en «Ver resumen», el botón **Exportar PDF** saca la tabla del resumen en A4 horizontal (con el filtro de distancia elegido). Si hay muchos controles, siguen en otras hojas.
-- «Nueva temporada» solo aparece en la pantalla principal. Al terminar un control ya guardado, el botón «Cerrar» vuelve a la pantalla principal (pide un segundo toque para confirmar).
+- «Nueva temporada» solo aparece en la pantalla principal. Al terminar un control ya guardado, el botón «Cerrar» vuelve directamente a la pantalla principal.
+- Si se cancela el autoguardado, junto a Guardar aparece «Descartar» para no guardar el control (pide un segundo toque porque borra los tiempos).
 - Cuenta atrás: desde el 2º palista, los 5 últimos segundos antes de cada salida aparecen en grande con un pitido por segundo, y la salida suena con un pitido más agudo y largo. Se puede silenciar con el botón Sonido.
 - Al pulsar Terminar, el botón Guardar parpadea y arranca un autoguardado de 5 segundos que se puede cancelar.
 - Cuando llega el último palista, el botón Terminar parpadea.

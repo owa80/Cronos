@@ -565,6 +565,7 @@ function runView(){
     '<div class="top-right"><span class="pill">'+arrived+' / '+total+' en meta</span>'+
     (S.runInterval>0?'<button class="btn small ghost" data-act="sound" aria-pressed="'+soundOn+'">'+(soundOn?'🔊 Sonido':'🔇 Sin sonido')+'</button>':'')+
     (!running&&needSave()?'<button class="btn blink" data-act="saveSheet"'+(ui.saving?' disabled':'')+'>Guardar</button>':'')+
+    (!running&&needSave()&&!ui.autoUntil?'<button class="btn'+(ui.confirm==='discard'?' stop':' ghost')+'" data-act="discard">'+(ui.confirm==='discard'?'¿Descartar? Se borran los tiempos':'Descartar')+'</button>':'')+
     (running?'<button class="btn stop'+(total&&arrived>=total?' blink':'')+'" data-act="stop">'+(total&&arrived>=total?'Todos en meta · Terminar':'Terminar')+'</button>':'<button class="btn ghost" data-act="resume">Reanudar crono</button>')+
     '</div>'+(ui.autoUntil?'<div class="autosave" role="status"><span class="grow">Autoguardado en <b id="autoNum">'+autoLeft()+'</b> s</span>'+
       '<button class="btn small" data-act="saveSheet">Guardar ahora</button><button class="btn small ghost" data-act="autoCancel">Cancelar</button></div>':'')+'</header>';
@@ -604,9 +605,10 @@ function runView(){
     '<div class="tablewrap"><table class="res"><thead><tr><th>Pos</th><th>Palista</th><th>Día</th><th class="num">Tiempo</th><th class="num">Dif.</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
     '<div class="season">'+seasonLine()+'</div>'+
     '<div class="row-actions"><button class="btn small'+(needSave()?' blink':'')+'" data-act="saveSheet"'+(sorted.length&&!ui.saving&&!S.savedIn?'':' disabled')+'>'+(S.savedIn?'Guardado ✓':'Guardar')+'</button>'+
+    (needSave()&&!ui.autoUntil?'<button class="btn small'+(ui.confirm==='discard'?' stop':' ghost')+'" data-act="discard">'+(ui.confirm==='discard'?'¿Descartar? Se borran los tiempos':'Descartar')+'</button>':'')+
     (sorted.length?'<button class="btn small ghost" data-act="livePdf">Exportar PDF</button>':'')+
     (S.phase==='done'&&S.savedIn
-      ?'<button class="btn small ghost" data-act="reset">'+(ui.confirm==='reset'?'Volver a la pantalla principal':'Cerrar')+'</button>'
+      ?'<button class="btn small ghost" data-act="close">Cerrar</button>'
       :'<button class="btn small ghost'+(ui.confirm==='reset'?' warn':'')+'" data-act="reset">'+(ui.confirm==='reset'?'¿Seguro? Se borran los tiempos':'Volver a preparar')+'</button>')+'</div>'+
     (ui.copyText?'<p class="hint">No se pudo copiar automáticamente. Selecciona este texto y cópialo:</p><textarea class="copybox" id="copyBox" readonly>'+esc(ui.copyText)+'</textarea>':'')+
     '</section>';
@@ -1280,12 +1282,20 @@ function act(name,el,e){
     case 'viewSummary': openResults('summary'); break;
     case 'viewCtl': ui.modal.type='control'; ui.modal.idx=+el.dataset.i; render(); break;
     case 'viewDist': ui.modal.dist=+el.dataset.v||0; render(); break;
+    case 'discard':
+      if(!askConfirm('discard')) break;
+      toPrep(); toast('Control descartado'); break;
+    case 'close': toPrep(); break;
     case 'reset':
-      if(!askConfirm('reset')){ if(S.phase==='done'&&S.savedIn) toast('Pulsa otra vez para volver a la pantalla principal'); break; }
+      if(!askConfirm('reset')) break;
+      toPrep(); break;
+  }
+}
+/* Vuelve a la pantalla principal (preparación) sin guardar nada más */
+function toPrep(){
       autoStop();
       S.phase='prep'; S.startAt=null; S.stoppedAt=null; S.order=[]; S.results=[]; S.day=today();
-      ui.confirm=null; ui.copyText=null; save(); render(); window.scrollTo(0,0); break;
-  }
+      ui.confirm=null; ui.copyText=null; save(); render(); window.scrollTo(0,0);
 }
 
 /* ---------- Eventos ---------- */
