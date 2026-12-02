@@ -3,6 +3,7 @@ package com.cronos
 import android.Manifest
 import android.app.Activity
 import android.content.ContentValues
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.net.Uri
@@ -27,6 +28,7 @@ class SeasonFiles(private val activity: Activity) {
 
     private val folder = "Cronos"
     private val mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    private val pdfMime = "application/pdf"
 
     /** Carpeta que se muestra al usuario. */
     @JavascriptInterface
@@ -55,11 +57,24 @@ class SeasonFiles(private val activity: Activity) {
      * Devuelve "ok", "perm" (falta el permiso en Android 9 o anterior) o "error:...".
      */
     @JavascriptInterface
-    fun write(name: String, base64: String): String {
+    fun write(name: String, base64: String): String = save(name, base64, mime)
+
+    /**
+     * Guarda el PDF de un control en Descargas/Cronos y abre el menú de compartir
+     * (WhatsApp, correo, Drive…). Devuelve lo mismo que write().
+     */
+    @JavascriptInterface
+    fun savePdf(name: String, base64: String): String {
+        val res = save(name, base64, pdfMime)
+        if (res == "ok") share(name, pdfMime)
+        return res
+    }
+
+    private fun save(name: String, base64: String, type: String): String {
         return try {
             val bytes = Base64.decode(base64, Base64.DEFAULT)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                writeQ(name, bytes)
+                writeQ(name, bytes, type)
             } else {
                 if (!hasLegacyPermission()) {
                     activity.runOnUiThread {
@@ -72,7 +87,7 @@ class SeasonFiles(private val activity: Activity) {
                 val f = legacyFile(name)
                 f.parentFile?.mkdirs()
                 FileOutputStream(f, false).use { it.write(bytes) }
-                MediaScannerConnection.scanFile(activity, arrayOf(f.absolutePath), arrayOf(mime), null)
+                MediaScannerConnection.scanFile(activity, arrayOf(f.absolutePath), arrayOf(type), null)
             }
             "ok"
         } catch (e: Exception) {
@@ -99,7 +114,7 @@ class SeasonFiles(private val activity: Activity) {
         return null
     }
 
-    private fun writeQ(name: String, bytes: ByteArray) {
+    private fun writeQ(name: String, bytes: ByteArray, type: String) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         val resolver = activity.contentResolver
         val existing = findQ(name)
@@ -114,7 +129,7 @@ class SeasonFiles(private val activity: Activity) {
         }
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.MIME_TYPE, type)
             put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
@@ -124,6 +139,32 @@ class SeasonFiles(private val activity: Activity) {
         values.clear()
         values.put(MediaStore.MediaColumns.IS_PENDING, 0)
         resolver.update(uri, values, null, null)
+    }
+
+    /** Abre el menú de compartir del sistema con el archivo recién guardado. */
+    private fun share(name: String, mimeType: String) {
+        try {
+            val uri: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                findQ(name) ?: return
+            } else {
+                // Android 9 o anterior: el archivo ya está en Descargas/Cronos;
+                // compartirlo exigiría un FileProvider, así que solo se guarda.
+                return
+            }
+            val send = Intent(Intent.ACTION_SEND).apply {
+                setType(mimeType)
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, name)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            activity.runOnUiThread {
+                try {
+                    activity.startActivity(Intent.createChooser(send, name))
+                } catch (e: Exception) {
+                }
+            }
+        } catch (e: Exception) {
+        }
     }
 
     // ---- Android 9 y anteriores: archivo directo con permiso de almacenamiento ----
